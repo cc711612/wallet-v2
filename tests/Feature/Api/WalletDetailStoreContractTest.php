@@ -42,6 +42,48 @@ class WalletDetailStoreContractTest extends TestCase
             // 自 ef5a406 起 store 成功只回 envelope，不再回傳 wallet_detail
             ->assertJsonPath('data', []);
     }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function payloadWithNote(string $note): array
+    {
+        return [
+            'wallet_user_id' => 10,
+            'type' => 2,
+            'symbol_operation_type_id' => 2,
+            'title' => 'Dinner',
+            'value' => 300,
+            'select_all' => false,
+            'users' => [10, 11],
+            'splits' => [
+                ['user_id' => 10, 'value' => 150],
+                ['user_id' => 11, 'value' => 150],
+            ],
+            'note' => $note,
+        ];
+    }
+
+    public function test_it_accepts_note_at_column_limit(): void
+    {
+        $this->fakeApiAuthentication();
+        $this->app->bind(WalletDetailRepositoryInterface::class, static fn (): WalletDetailRepositoryInterface => new ApiFakeWalletDetailRepository);
+
+        $this->withHeader('Authorization', 'Bearer test')
+            ->postJson('/api/wallet/1/detail', $this->payloadWithNote(str_repeat('a', 64)))
+            ->assertOk();
+    }
+
+    public function test_it_rejects_note_longer_than_column_with_422_not_500(): void
+    {
+        $this->fakeApiAuthentication();
+        $this->app->bind(WalletDetailRepositoryInterface::class, static fn (): WalletDetailRepositoryInterface => new ApiFakeWalletDetailRepository);
+
+        $this->withHeader('Authorization', 'Bearer test')
+            ->postJson('/api/wallet/1/detail', $this->payloadWithNote(str_repeat('a', 65)))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['note']);
+    }
 }
 
 class ApiFakeWalletDetailRepository implements WalletDetailRepositoryInterface

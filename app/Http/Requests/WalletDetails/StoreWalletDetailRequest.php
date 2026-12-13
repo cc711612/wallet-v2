@@ -49,7 +49,8 @@ class StoreWalletDetailRequest extends FormRequest
             'unit' => ['sometimes', 'string', 'size:3'],
             'rates' => ['nullable', 'numeric', 'min:0'],
             'date' => ['sometimes', 'date'],
-            'note' => ['nullable', 'string'],
+            // wallet_details.note 為 varchar(64)；超長要在驗證層擋成 422，不可讓 DB 拋 22001 變 500
+            'note' => ['nullable', 'string', 'max:64'],
             'category_id' => ['nullable', 'integer', 'min:1'],
         ];
     }
