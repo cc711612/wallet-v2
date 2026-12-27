@@ -6,6 +6,8 @@ namespace App\Domain\Wallet\Entities;
 
 use App\Domain\ExchangeRate\Entities\ExchangeRateEntity;
 use App\Domain\Option\Entities\CategoryEntity;
+use App\Domain\Wallet\Enums\SymbolOperationType;
+use App\Domain\Wallet\Enums\WalletDetailType;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -66,6 +68,20 @@ class WalletDetailEntity extends Model
                 $visible->orWhere('created_by', $walletUserId);
             }
         });
+    }
+
+    /**
+     * 是否由公費支出：「減少公費」的紀錄，或付款人是公費（沒有付款成員）的一般消費。
+     * 兩者是不同的明細，不會重複；公費收入減去這些支出，就是前端結算視窗的「目前公費餘額」。
+     */
+    public function isPaidByPublicFund(): bool
+    {
+        if ((int) $this->symbol_operation_type_id !== SymbolOperationType::DECREMENT->value) {
+            return false;
+        }
+
+        return (int) $this->type === WalletDetailType::PUBLIC_EXPENSE->value
+            || ((int) $this->type === WalletDetailType::GENERAL_EXPENSE->value && ! $this->payment_wallet_user_id);
     }
 
     /**

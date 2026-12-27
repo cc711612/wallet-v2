@@ -332,9 +332,7 @@ class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
         [$hiddenDetails, $walletDetails] = $walletDetails->partition($amounts->isWithheld(...));
         $expenseDetails = $walletDetails->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value)->values();
 
-        $publicDetails = $walletDetails
-            ->where('type', WalletDetailType::PUBLIC_EXPENSE->value)
-            ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value);
+        $publicDetails = $walletDetails->filter(static fn (WalletDetailEntity $detail): bool => $detail->isPaidByPublicFund());
         $publicExpense = $amounts->sum($publicDetails);
 
         $privateByPaymentUser = $walletDetails

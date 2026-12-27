@@ -48,9 +48,7 @@ class AutoCalculateWalletCommand extends Command
         $messages = ['帳本名稱: '.(string) $wallet->title];
         $counted = collect();
 
-        $publicDetails = $walletDetails
-            ->where('type', WalletDetailType::PUBLIC_EXPENSE->value)
-            ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value);
+        $publicDetails = $walletDetails->filter(static fn (WalletDetailEntity $detail): bool => $detail->isPaidByPublicFund());
         $counted = $counted->concat($publicDetails);
         $messages[] = '公費總支出金額: '.$amounts->sum($publicDetails);
 

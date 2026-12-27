@@ -79,6 +79,9 @@ class MultiCurrencyAmountsTest extends TestCase
         $public = app(WalletService::class)->calculation(1)['wallet']['total']['public'];
         $this->assertEqualsWithDelta($ledger['expected']['public_balance'], $public['income'] - $public['expenses'], 1e-6);
 
+        // 公費收入扣掉訊息的「公費總支出金額」= 前端結算視窗的「目前公費餘額」
+        $this->assertEqualsWithDelta($ledger['expected']['after_public_cost'], $public['income'] - $summary['public_expense_total'], 1e-6);
+
         // 首頁「公費金額」= 列表 API 的 income - expenses
         $total = $this->detailListTotal();
         $this->assertSame(['income', 'expenses'], array_keys($total));
