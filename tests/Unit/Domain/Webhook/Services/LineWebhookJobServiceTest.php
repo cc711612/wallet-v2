@@ -344,6 +344,11 @@ class FakeLineWebhookJobRepository implements LineWebhookJobRepositoryInterface
         return $this->walletTitleById[$walletId] ?? null;
     }
 
+    public function findWalletCurrencyById(int $walletId): ?array
+    {
+        return null;
+    }
+
     public function updateSocialWalletIdByLineUserId(string $lineUserId, int $walletId): void
     {
         $this->updatedSocialWalletId[$lineUserId] = $walletId;

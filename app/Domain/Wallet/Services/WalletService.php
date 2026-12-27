@@ -211,9 +211,12 @@ class WalletService
                     'public' => [
                         'income' => $publicTotals['income'] ?? 0.0,
                         'expenses' => $publicTotals['expenses'] ?? 0.0,
+                        // 只有查不到匯率時才會出現，平常的回傳結構不變
+                        ...array_intersect_key($publicTotals, ['unconverted' => true, 'personal_unconverted' => true]),
                     ],
                     'income' => $totals['income'] ?? 0.0,
                     'expenses' => $totals['expenses'] ?? 0.0,
+                    ...array_intersect_key($totals, ['unconverted' => true, 'personal_unconverted' => true]),
                 ],
                 'users' => $users,
                 'details' => [],

@@ -12,31 +12,49 @@ use App\Domain\Wallet\Entities\WalletUserEntity;
 use App\Domain\Wallet\Enums\SymbolOperationType;
 use App\Domain\Wallet\Enums\WalletDetailType;
 use App\Domain\Wallet\Repositories\WalletDetailRepositoryInterface;
+use App\Domain\Wallet\Services\WalletCurrencyConverter;
+use App\Domain\Wallet\Support\CurrencyTotal;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class WalletDetailRepository implements WalletDetailRepositoryInterface
 {
+    public function __construct(private WalletCurrencyConverter $currencyConverter) {}
+
     /**
-     * 取得帳本公費餘額；$excludeDetailId 用於 update 時排除該筆明細自身的舊值。
+     * 扣掉這筆公費支出後的餘額（帳本幣別）；$excludeDetailId 用於 update 時排除該筆明細自身的舊值。
      */
-    public function getWalletBalance(int $walletId, ?int $excludeDetailId = null): float
+    public function publicBalanceAfterExpense(WalletDetail $expense, ?int $excludeDetailId = null): CurrencyTotal
     {
-        $increment = WalletDetailEntity::query()
+        $walletId = $expense->walletId();
+        $wallet = WalletEntity::query()->withTrashed()->whereKey($walletId)->firstOrFail(['id', 'unit', 'properties']);
+
+        $publicDetails = WalletDetailEntity::query()
             ->where('wallet_id', $walletId)
             ->where('type', WalletDetailType::PUBLIC_EXPENSE->value)
-            ->where('symbol_operation_type_id', SymbolOperationType::INCREMENT->value)
             ->when($excludeDetailId !== null, static fn ($query) => $query->where('id', '!=', $excludeDetailId))
-            ->sum('value');
+            ->get(WalletCurrencyConverter::DETAIL_COLUMNS);
 
-        $decrement = WalletDetailEntity::query()
+        $candidate = (new WalletDetailEntity)->fill($expense->toPersistenceAttributes());
+        $candidate->setRelation('users', WalletUserEntity::query()
             ->where('wallet_id', $walletId)
-            ->where('type', WalletDetailType::PUBLIC_EXPENSE->value)
-            ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value)
-            ->when($excludeDetailId !== null, static fn ($query) => $query->where('id', '!=', $excludeDetailId))
-            ->sum('value');
+            ->when(! $expense->selectAll(), static fn ($query) => $query->whereIn('id', $expense->users()))
+            ->get(['id']));
 
-        return (float) ($increment - $decrement);
+        // 是否要換算、進位與明細列表 API 同一標準（整本帳本的非個人明細），餘額才會和前端首頁一致
+        $hasForeign = $candidate->unit !== $wallet->unit || WalletDetailEntity::query()
+            ->where('wallet_id', $walletId)
+            ->where('is_personal', 0)
+            ->where('unit', '!=', (string) $wallet->unit)
+            ->when($excludeDetailId !== null, static fn ($query) => $query->where('id', '!=', $excludeDetailId))
+            ->exists();
+
+        return $this->currencyConverter
+            ->amounts($wallet, $publicDetails->concat([$candidate]), $hasForeign, quick: true)
+            ->net(
+                $publicDetails->where('symbol_operation_type_id', SymbolOperationType::INCREMENT->value),
+                $publicDetails->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value)->concat([$candidate]),
+            );
     }
 
     /**

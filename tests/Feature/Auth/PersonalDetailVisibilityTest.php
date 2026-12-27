@@ -184,7 +184,7 @@ class PersonalDetailVisibilityTest extends TestCase
 
     public function test_line_summary_does_not_show_content_of_personal_detail(): void
     {
-        $summary = (array) (new LineWebhookJobRepository)->getWalletCalculateSummary(1);
+        $summary = (array) app(LineWebhookJobRepository::class)->getWalletCalculateSummary(1);
 
         $this->assertSame('detail-'.self::PUBLIC_BY_BOB, data_get($summary, 'analysis.max_expense.title'));
         $this->assertEquals(200, data_get($summary, 'analysis.max_expense.value'));

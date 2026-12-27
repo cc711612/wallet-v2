@@ -9,7 +9,9 @@ use App\Domain\Wallet\Repositories\WalletDetailQueryRepositoryInterface;
 use App\Domain\Wallet\Repositories\WalletDetailRepositoryInterface;
 use App\Domain\Wallet\Repositories\WalletJobRepositoryInterface;
 use App\Domain\Wallet\Services\CreateWalletDetailJobService;
+use App\Domain\Wallet\Services\WalletCurrencyConverter;
 use App\Domain\Wallet\Services\WalletDetailService;
+use App\Domain\Wallet\Support\CurrencyTotal;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -26,7 +28,7 @@ class CreateWalletDetailJobServiceTest extends TestCase
         $walletDetailRepository = new RecordingCreateJobWalletDetailRepository;
         $service = new CreateWalletDetailJobService(
             $walletJobRepository,
-            new WalletDetailService($walletDetailRepository, new NullWalletDetailQueryRepository)
+            new WalletDetailService($walletDetailRepository, new NullWalletDetailQueryRepository, app(WalletCurrencyConverter::class))
         );
 
         $service->createGeneralExpenseDetail(42, 1, [
@@ -69,7 +71,7 @@ class CreateWalletDetailJobServiceTest extends TestCase
         $walletDetailRepository = new RecordingCreateJobWalletDetailRepository;
         $service = new CreateWalletDetailJobService(
             $walletJobRepository,
-            new WalletDetailService($walletDetailRepository, new NullWalletDetailQueryRepository)
+            new WalletDetailService($walletDetailRepository, new NullWalletDetailQueryRepository, app(WalletCurrencyConverter::class))
         );
 
         $service->createGeneralExpenseDetail(42, 1, ['title' => 'Snack', 'amount' => 50]);
@@ -88,7 +90,7 @@ class CreateWalletDetailJobServiceTest extends TestCase
         $walletDetailRepository = new RecordingCreateJobWalletDetailRepository;
         $service = new CreateWalletDetailJobService(
             $walletJobRepository,
-            new WalletDetailService($walletDetailRepository, new NullWalletDetailQueryRepository)
+            new WalletDetailService($walletDetailRepository, new NullWalletDetailQueryRepository, app(WalletCurrencyConverter::class))
         );
 
         $service->createGeneralExpenseDetail(42, 1, ['title' => 'X', 'amount' => 1]);
@@ -109,7 +111,7 @@ class CreateWalletDetailJobServiceTest extends TestCase
         $walletDetailRepository = new RecordingCreateJobWalletDetailRepository;
         $service = new CreateWalletDetailJobService(
             $walletJobRepository,
-            new WalletDetailService($walletDetailRepository, new NullWalletDetailQueryRepository)
+            new WalletDetailService($walletDetailRepository, new NullWalletDetailQueryRepository, app(WalletCurrencyConverter::class))
         );
 
         $service->createGeneralExpenseDetail(42, 1, ['title' => 'X', 'amount' => 1]);
@@ -173,9 +175,9 @@ class RecordingCreateJobWalletDetailRepository implements WalletDetailRepository
 {
     public ?WalletDetail $created = null;
 
-    public function getWalletBalance(int $walletId, ?int $excludeDetailId = null): float
+    public function publicBalanceAfterExpense(WalletDetail $expense, ?int $excludeDetailId = null): CurrencyTotal
     {
-        return 0.0;
+        return new CurrencyTotal(0.0 - $expense->value());
     }
 
     public function walletUsersExistInWallet(int $walletId, array $walletUserIds): bool

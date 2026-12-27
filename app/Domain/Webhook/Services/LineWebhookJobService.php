@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Webhook\Services;
 
 use App\Domain\Gemini\Services\GeminiService;
+use App\Domain\Wallet\Support\CurrencyTotal;
 use App\Domain\Webhook\Repositories\LineWebhookJobRepositoryInterface;
 use App\Jobs\CreateWalletDetailJob;
 use Illuminate\Support\Facades\Cache;
@@ -16,6 +17,11 @@ use Throwable;
 class LineWebhookJobService
 {
     private const ADD_CONFIRM_CACHE_PREFIX = 'line_add_pending_';
+
+    private const DEFAULT_UNIT = 'TWD';
+
+    /** wallet_details.value 為 decimal(19,4) */
+    private const MAX_DECIMAL_PLACES = 4;
 
     /**
      * @param  WalletService  $walletService
@@ -206,8 +212,10 @@ class LineWebhookJobService
             return;
         }
 
+        $currency = $this->resolveAddCurrency($walletId, $raw);
+
         try {
-            $normalized = $this->normalizeAddCommandByAi($raw, $categories);
+            $normalized = $this->normalizeAddCommandByAi($raw, $categories, $currency['decimalPlaces']);
         } catch (RuntimeException $exception) {
             Log::error('LineWebhookJobService handleAddCommand failed', [
                 'message' => $exception->getMessage(),
@@ -219,7 +227,7 @@ class LineWebhookJobService
         }
 
         $categoryId = (int) data_get($normalized, 'categoryId', 0);
-        $amount = (int) data_get($normalized, 'amount', 0);
+        $amount = $normalized['amount'];
         $title = (string) data_get($normalized, 'title', '');
         $categoryName = (string) data_get($normalized, 'categoryName', '未知分類');
 
@@ -227,25 +235,62 @@ class LineWebhookJobService
             'title' => $title,
             'amount' => $amount,
             'categoryId' => $categoryId,
-            'unit' => 'TWD',
+            'unit' => $currency['unit'],
             'date' => now((string) config('app.business_timezone'))->format('Y-m-d'),
         ];
 
         Cache::put($this->pendingAddCacheKey($lineUserId), [
             'userId' => $userId,
             'walletId' => $walletId,
+            'showUnit' => $currency['showUnit'],
             'payload' => $pending,
         ], now()->addMinutes(5));
 
         $this->lineWebhookJobRepository->replyConfirmTemplate(
             $replyToken,
             '請確認記帳資料',
-            sprintf("%s已分析記帳資料\n分類：%s\n金額：%d\n名稱：%s\n請確認是否正確？", $this->walletHeaderLine($walletId), $categoryName, $amount, $title),
+            sprintf("%s已分析記帳資料\n分類：%s\n金額：%s\n名稱：%s\n請確認是否正確？", $this->walletHeaderLine($walletId), $categoryName, $this->addAmountText($amount, $currency['unit'], $currency['showUnit']), $title),
             '完全正確',
             '完全正確',
             '錯誤資訊',
             '錯誤資訊'
         );
+    }
+
+    /**
+     * 決定這筆記帳的幣別與可用小數位：採用帳本幣別，帳本沒有設定時維持台幣。
+     * 外幣帳本原本就會把「300 台幣」正確記成台幣，明寫台幣金額時要保留。
+     * 台幣一律記整數，與原本的訊息和金額完全相同；其他幣別依帳本的小數位設定。
+     *
+     * @return array{unit:string, decimalPlaces:int, showUnit:bool}
+     */
+    private function resolveAddCurrency(int $walletId, string $raw): array
+    {
+        $wallet = $this->lineWebhookJobRepository->findWalletCurrencyById($walletId);
+        $walletUnit = trim((string) ($wallet['unit'] ?? '')) ?: self::DEFAULT_UNIT;
+        $unit = TwdAmountDetector::matches($raw, $walletUnit) ? self::DEFAULT_UNIT : $walletUnit;
+
+        return [
+            'unit' => $unit,
+            'decimalPlaces' => $unit === self::DEFAULT_UNIT
+                ? 0
+                : max(0, min(self::MAX_DECIMAL_PLACES, (int) ($wallet['decimalPlaces'] ?? 0))),
+            'showUnit' => $walletUnit !== self::DEFAULT_UNIT,
+        ];
+    }
+
+    /**
+     * 記帳回覆中的金額；只有非台幣帳本才標示幣別。
+     */
+    private function addAmountText(int|float $amount, string $unit, bool $showUnit): string
+    {
+        if (is_int($amount)) {
+            $text = (string) $amount;
+        } else {
+            $text = rtrim(rtrim(number_format($amount, self::MAX_DECIMAL_PLACES, '.', ''), '0'), '.');
+        }
+
+        return $showUnit ? $unit.' '.$text : $text;
     }
 
     /**
@@ -270,10 +315,11 @@ class LineWebhookJobService
      * 使用 AI 將使用者輸入正規化為可入庫資料。
      *
      * @param  array<int, array{id:int,name:string}>  $categories
-     * @return array{categoryId:int,categoryName:string,amount:int,title:string}
+     * @return array{categoryId:int,categoryName:string,amount:int|float,title:string}
      */
-    private function normalizeAddCommandByAi(string $raw, array $categories): array
+    private function normalizeAddCommandByAi(string $raw, array $categories, int $decimalPlaces): array
     {
+        $amountFormat = $decimalPlaces > 0 ? sprintf('數字，最多 %d 位小數', $decimalPlaces) : '整數';
         $categoryList = collect($categories)
             ->map(static fn (array $category): string => sprintf('id=%d,name=%s', $category['id'], $category['name']))
             ->implode('; ');
@@ -285,7 +331,7 @@ class LineWebhookJobService
                 '現在時間：'.now()->format('Y-m-d H:i:s'),
                 '可用分類（請從中選擇最接近的一項）：'.$categoryList,
                 '請分析以下內容，回傳純 JSON（不要 markdown code block）：',
-                '{"categoryId":<數字>,"amount":<整數>,"title":"<名稱>"}',
+                '{"categoryId":<數字>,"amount":<'.$amountFormat.'>,"title":"<名稱>"}',
                 '使用者輸入：'.$raw,
             ]),
         ]];
@@ -313,7 +359,8 @@ class LineWebhookJobService
         }
 
         $categoryId = (int) data_get($parsed, 'categoryId', 0);
-        $amount = (int) round((float) data_get($parsed, 'amount', 0));
+        $amount = round((float) data_get($parsed, 'amount', 0), $decimalPlaces);
+        $amount = $decimalPlaces > 0 && is_finite($amount) ? $amount : (int) $amount;
         $title = trim((string) data_get($parsed, 'title', ''));
 
         if ($categoryId <= 0 || $amount <= 0 || $title === '') {
@@ -380,7 +427,11 @@ class LineWebhookJobService
         CreateWalletDetailJob::dispatch($userId, $walletId, $payload);
         $this->lineWebhookJobRepository->replyText(
             $replyToken,
-            sprintf('已新增記帳：%s %d', (string) data_get($payload, 'title', ''), (int) data_get($payload, 'amount', 0))
+            sprintf('已新增記帳：%s %s', (string) data_get($payload, 'title', ''), $this->addAmountText(
+                data_get($payload, 'amount', 0),
+                (string) data_get($payload, 'unit', self::DEFAULT_UNIT),
+                (bool) data_get($pending, 'showUnit', false)
+            ))
         );
     }
 
@@ -414,16 +465,16 @@ class LineWebhookJobService
 
         $messages = [];
         $messages[] = '帳本名稱: '.(string) data_get($summary, 'title', '');
-        $messages[] = '公費總支出金額: '.(float) data_get($summary, 'public_expense_total', 0);
+        $messages[] = '公費總支出金額: '.$this->amountText($summary, 'public_expense_total', 'public_expense_unconverted');
 
         /** @var array<int, array<string, mixed>> $members */
         $members = (array) data_get($summary, 'members', []);
         foreach ($members as $member) {
             $messages[] = '帳本成員: '.(string) data_get($member, 'name', '');
-            $messages[] = '帳本成員總代墊金額: '.(float) data_get($member, 'payment_total', 0);
+            $messages[] = '帳本成員總代墊金額: '.$this->amountText($member, 'payment_total', 'payment_unconverted');
         }
 
-        $messages[] = '總支出金額: '.(float) data_get($summary, 'total', 0);
+        $messages[] = '總支出金額: '.$this->amountText($summary, 'total', 'total_unconverted');
 
         /** @var array<string, mixed> $analysis */
         $analysis = (array) data_get($summary, 'analysis', []);
@@ -431,7 +482,7 @@ class LineWebhookJobService
             $messages[] = '--- 帳本明細分析 ---';
             $messages[] = '支出筆數: '.(int) data_get($analysis, 'expense_count', 0);
             $messages[] = '平均每筆支出: '.(float) data_get($analysis, 'average_expense', 0);
-            $messages[] = '近 30 天支出: '.(float) data_get($analysis, 'recent_30_days_total', 0);
+            $messages[] = '近 30 天支出: '.$this->amountText($analysis, 'recent_30_days_total', 'recent_30_days_unconverted');
 
             $topCategoryName = (string) data_get($analysis, 'top_category_name', '');
             if ($topCategoryName !== '') {
@@ -451,9 +502,20 @@ class LineWebhookJobService
             }
         }
 
+        array_push($messages, ...(array) data_get($summary, 'currency_notes', []));
         $messages[] = '結算時間: '.now()->format('Y-m-d H:i:s');
 
         $this->lineWebhookJobRepository->replyText($replyToken, implode("\r\n", $messages));
+    }
+
+    /**
+     * 金額文字；查不到匯率的幣別以原幣接在後面。
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function amountText(array $data, string $amountKey, string $unconvertedKey): string
+    {
+        return CurrencyTotal::text((float) data_get($data, $amountKey, 0), (array) data_get($data, $unconvertedKey, []));
     }
 
     /**

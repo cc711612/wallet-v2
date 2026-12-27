@@ -78,14 +78,14 @@ interface WalletServiceRepositoryInterface
     /**
      * 取得帳本收支總計。
      *
-     * @return array<string, float>
+     * @return array{income: float, expenses: float, unconverted?: array<string, array{income: float, expenses: float}>, personal_unconverted?: true}
      */
     public function walletDetailTotals(int $walletId): array;
 
     /**
      * 取得帳本公費收支總計。
      *
-     * @return array<string, float>
+     * @return array{income: float, expenses: float, unconverted?: array<string, array{income: float, expenses: float}>, personal_unconverted?: true}
      */
     public function walletPublicDetailTotals(int $walletId): array;
 

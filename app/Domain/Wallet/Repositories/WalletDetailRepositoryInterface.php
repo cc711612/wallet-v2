@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace App\Domain\Wallet\Repositories;
 
 use App\Domain\Wallet\Entities\WalletDetail;
+use App\Domain\Wallet\Support\CurrencyTotal;
 
 interface WalletDetailRepositoryInterface
 {
     /**
-     * 取得帳本公費餘額。
+     * 扣掉這筆公費支出後的餘額（帳本幣別）；$excludeDetailId 用於 update 時排除該筆明細自身的舊值。
      */
-    public function getWalletBalance(int $walletId, ?int $excludeDetailId = null): float;
+    public function publicBalanceAfterExpense(WalletDetail $expense, ?int $excludeDetailId = null): CurrencyTotal;
 
     /**
      * 檢查分攤成員是否都在帳本中。
