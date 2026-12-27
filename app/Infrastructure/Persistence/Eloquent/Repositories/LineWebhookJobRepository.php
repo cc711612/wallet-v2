@@ -311,7 +311,7 @@ class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
     {
         $wallet = WalletEntity::query()
             ->with([
-                'wallet_details:id,wallet_id,category_id,type,payment_wallet_user_id,title,symbol_operation_type_id,value,date',
+                'wallet_details:id,wallet_id,category_id,type,payment_wallet_user_id,title,symbol_operation_type_id,is_personal,value,date',
                 'wallet_details.category:id,name',
                 'wallet_users:id,wallet_id,name',
             ])
@@ -370,7 +370,8 @@ class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
             ->sortByDesc('total')
             ->first();
 
-        $maxExpenseDetail = $expenseDetails->sortByDesc('value')->first();
+        // 會顯示單筆明細的名稱與日期，個人明細只有本人能看，不可出現在結算訊息
+        $maxExpenseDetail = $expenseDetails->where('is_personal', false)->sortByDesc('value')->first();
         $maxExpense = [
             'title' => (string) data_get($maxExpenseDetail, 'title', ''),
             'value' => (float) data_get($maxExpenseDetail, 'value', 0),
