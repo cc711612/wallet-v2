@@ -7,12 +7,17 @@ namespace App\Infrastructure\Persistence\Eloquent\Repositories;
 use App\Domain\Wallet\Entities\WalletDetailEntity;
 use App\Domain\Wallet\Entities\WalletEntity;
 use App\Domain\Wallet\Entities\WalletUserEntity;
+use App\Domain\Wallet\Enums\SymbolOperationType;
 use App\Domain\Wallet\Enums\WalletDetailType;
 use App\Domain\Wallet\Repositories\WalletServiceRepositoryInterface;
+use App\Domain\Wallet\Services\WalletCurrencyConverter;
+use App\Domain\Wallet\Support\CurrencyTotal;
 use Illuminate\Database\Eloquent\Builder;
 
 class WalletServiceRepository implements WalletServiceRepositoryInterface
 {
+    public function __construct(private WalletCurrencyConverter $currencyConverter) {}
+
     /**
      * 取得帳本列表與分頁資訊。
      *
@@ -211,36 +216,48 @@ class WalletServiceRepository implements WalletServiceRepositoryInterface
     }
 
     /**
-     * 取得帳本收支總計。
+     * 取得帳本收支總計（帳本幣別）；有幣別查不到匯率時多回 unconverted，個人明細只以 personal_unconverted 表示有未計入。
      *
-     * @return array<string, float>
+     * @return array{income: float, expenses: float, unconverted?: array<string, array{income: float, expenses: float}>, personal_unconverted?: true}
      */
     public function walletDetailTotals(int $walletId): array
     {
-        $details = WalletDetailEntity::query()->where('wallet_id', $walletId)->get(['symbol_operation_type_id', 'value']);
-
-        return [
-            'income' => (float) $details->where('symbol_operation_type_id', 1)->sum('value'),
-            'expenses' => (float) $details->where('symbol_operation_type_id', 2)->sum('value'),
-        ];
+        return $this->incomeAndExpenses($walletId);
     }
 
     /**
-     * 取得帳本公費收支總計。
+     * 取得帳本公費收支總計（帳本幣別）；有幣別查不到匯率時多回 unconverted，個人明細只以 personal_unconverted 表示有未計入。
      *
-     * @return array<string, float>
+     * @return array{income: float, expenses: float, unconverted?: array<string, array{income: float, expenses: float}>, personal_unconverted?: true}
      */
     public function walletPublicDetailTotals(int $walletId): array
     {
-        $details = WalletDetailEntity::query()
-            ->where('wallet_id', $walletId)
-            ->where('type', WalletDetailType::PUBLIC_EXPENSE->value)
-            ->get(['symbol_operation_type_id', 'value']);
+        return $this->incomeAndExpenses($walletId, WalletDetailType::PUBLIC_EXPENSE);
+    }
 
-        return [
-            'income' => (float) $details->where('symbol_operation_type_id', 1)->sum('value'),
-            'expenses' => (float) $details->where('symbol_operation_type_id', 2)->sum('value'),
-        ];
+    /**
+     * @return array{income: float, expenses: float, unconverted?: array<string, array{income: float, expenses: float}>, personal_unconverted?: true}
+     */
+    private function incomeAndExpenses(int $walletId, ?WalletDetailType $type = null): array
+    {
+        $wallet = WalletEntity::query()->withTrashed()->whereKey($walletId)->first(['id', 'unit', 'properties']);
+        if ($wallet === null) {
+            return ['income' => 0.0, 'expenses' => 0.0];
+        }
+
+        $details = WalletDetailEntity::query()->where('wallet_id', $walletId)->get(WalletCurrencyConverter::DETAIL_COLUMNS);
+        // 是否要換算、進位以整本帳本判斷（同前端），再取需要的類型
+        $amounts = $this->currencyConverter->amounts($wallet, $details, quick: true);
+        if ($type !== null) {
+            $details = $details->where('type', $type->value);
+        }
+
+        [$withheld, $details] = $details->partition($amounts->isWithheld(...));
+
+        return CurrencyTotal::incomeAndExpenses(
+            $amounts->sum($details->where('symbol_operation_type_id', SymbolOperationType::INCREMENT->value)),
+            $amounts->sum($details->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value)),
+        ) + ($withheld->isEmpty() ? [] : ['personal_unconverted' => true]);
     }
 
     /**

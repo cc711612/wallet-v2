@@ -7,16 +7,20 @@ namespace App\Infrastructure\Persistence\Eloquent\Repositories;
 use App\Domain\Option\Entities\CategoryEntity;
 use App\Domain\Social\Entities\SocialEntity;
 use App\Domain\Social\Enums\SocialTypeEnum;
+use App\Domain\Wallet\Entities\WalletDetailEntity;
 use App\Domain\Wallet\Entities\WalletEntity;
 use App\Domain\Wallet\Entities\WalletUserEntity;
 use App\Domain\Wallet\Enums\SymbolOperationType;
 use App\Domain\Wallet\Enums\WalletDetailType;
+use App\Domain\Wallet\Services\WalletCurrencyConverter;
 use App\Domain\Webhook\Repositories\LineWebhookJobRepositoryInterface;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 
 class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
 {
+    public function __construct(private WalletCurrencyConverter $currencyConverter) {}
+
     /**
      * 啟動 LINE loading 動畫。
      */
@@ -311,12 +315,12 @@ class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
     {
         $wallet = WalletEntity::query()
             ->with([
-                'wallet_details:id,wallet_id,category_id,type,payment_wallet_user_id,title,symbol_operation_type_id,is_personal,value,date',
+                'wallet_details:id,wallet_id,category_id,type,payment_wallet_user_id,title,symbol_operation_type_id,is_personal,value,unit,rates,splits,date',
                 'wallet_details.category:id,name',
                 'wallet_users:id,wallet_id,name',
             ])
             ->where('id', $walletId)
-            ->first(['id', 'title']);
+            ->first(['id', 'title', 'unit', 'properties']);
 
         if ($wallet === null) {
             return null;
@@ -324,12 +328,14 @@ class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
 
         $walletDetails = $wallet->wallet_details;
         $walletUsers = $wallet->wallet_users;
+        $amounts = $this->currencyConverter->amounts($wallet, $walletDetails);
+        [$hiddenDetails, $walletDetails] = $walletDetails->partition($amounts->isWithheld(...));
         $expenseDetails = $walletDetails->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value)->values();
 
-        $publicExpense = (float) $walletDetails
+        $publicDetails = $walletDetails
             ->where('type', WalletDetailType::PUBLIC_EXPENSE->value)
-            ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value)
-            ->sum('value');
+            ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value);
+        $publicExpense = $amounts->sum($publicDetails);
 
         $privateByPaymentUser = $walletDetails
             ->where('type', WalletDetailType::GENERAL_EXPENSE->value)
@@ -337,48 +343,55 @@ class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
             ->groupBy('payment_wallet_user_id');
 
         $memberRows = [];
-        $total = $publicExpense;
+        $countedDetails = $publicDetails;
         foreach ($walletUsers as $walletUser) {
-            $memberTotal = (float) $privateByPaymentUser
-                ->get($walletUser->id, collect())
-                ->sum('value');
-
-            $total += $memberTotal;
+            $memberDetails = $privateByPaymentUser->get($walletUser->id, collect());
+            $memberTotal = $amounts->sum($memberDetails);
+            $countedDetails = $countedDetails->concat($memberDetails);
 
             $memberRows[] = [
                 'name' => (string) $walletUser->name,
-                'payment_total' => $memberTotal,
+                'payment_total' => $memberTotal->amount,
+                'payment_unconverted' => $memberTotal->unconverted,
             ];
         }
+        $total = $amounts->sum($countedDetails);
 
-        $expenseCount = $expenseDetails->count();
-        $averageExpense = $expenseCount > 0 ? round($expenseDetails->sum('value') / $expenseCount, 2) : 0.0;
+        // 平均與排行只能比較同一幣別，查不到匯率的明細不列入
+        $comparableDetails = $expenseDetails
+            ->filter(static fn (WalletDetailEntity $detail): bool => $amounts->amountOf($detail) !== null)
+            ->values();
+        $averageExpense = $comparableDetails->isNotEmpty()
+            ? round($amounts->sum($comparableDetails)->amount / $comparableDetails->count(), 2)
+            : 0.0;
         $topPayer = collect($memberRows)
             ->sortByDesc('payment_total')
             ->first();
 
-        $topCategory = $expenseDetails
+        $topCategory = $comparableDetails
             ->groupBy('category_id')
-            ->map(function ($details): array {
+            ->map(function ($details) use ($amounts): array {
                 $first = $details->first();
 
                 return [
                     'name' => (string) data_get($first, 'category.name', '未分類'),
-                    'total' => (float) $details->sum('value'),
+                    'total' => $amounts->sum($details)->amount,
                 ];
             })
             ->sortByDesc('total')
             ->first();
 
         // 會顯示單筆明細的名稱與日期，個人明細只有本人能看，不可出現在結算訊息
-        $maxExpenseDetail = $expenseDetails->where('is_personal', false)->sortByDesc('value')->first();
+        $maxExpenseDetail = $comparableDetails->where('is_personal', false)
+            ->sortByDesc(static fn (WalletDetailEntity $detail): ?float => $amounts->amountOf($detail))
+            ->first();
         $maxExpense = [
             'title' => (string) data_get($maxExpenseDetail, 'title', ''),
-            'value' => (float) data_get($maxExpenseDetail, 'value', 0),
+            'value' => $maxExpenseDetail === null ? 0.0 : (float) $amounts->amountOf($maxExpenseDetail),
             'date' => (string) data_get($maxExpenseDetail, 'date', ''),
         ];
 
-        $recent30DaysTotal = (float) $expenseDetails
+        $recent30DaysTotal = $amounts->sum($expenseDetails
             ->filter(static function ($detail): bool {
                 $date = data_get($detail, 'date');
                 if (! is_string($date) || $date === '') {
@@ -390,18 +403,30 @@ class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
                 } catch (\Throwable) {
                     return false;
                 }
-            })
-            ->sum('value');
+            }));
+
+        $unconvertedUnits = array_keys($amounts->sum($expenseDetails)->unconverted);
+        $currencyNotes = $amounts->notes($unconvertedUnits);
+        if ($unconvertedUnits !== []) {
+            $currencyNotes[] = '平均與排行未計入上述幣別';
+        }
+        if ($hiddenDetails->isNotEmpty()) {
+            $currencyNotes[] = '部分個人明細查不到匯率，未計入';
+        }
 
         return [
             'title' => (string) $wallet->title,
-            'public_expense_total' => $publicExpense,
+            'public_expense_total' => $publicExpense->amount,
+            'public_expense_unconverted' => $publicExpense->unconverted,
             'members' => $memberRows,
-            'total' => $total,
+            'total' => $total->amount,
+            'total_unconverted' => $total->unconverted,
+            'currency_notes' => $currencyNotes,
             'analysis' => [
-                'expense_count' => $expenseCount,
+                'expense_count' => $expenseDetails->count(),
                 'average_expense' => $averageExpense,
-                'recent_30_days_total' => $recent30DaysTotal,
+                'recent_30_days_total' => $recent30DaysTotal->amount,
+                'recent_30_days_unconverted' => $recent30DaysTotal->unconverted,
                 'top_payer_name' => (string) data_get($topPayer, 'name', ''),
                 'top_payer_total' => (float) data_get($topPayer, 'payment_total', 0),
                 'top_category_name' => (string) data_get($topCategory, 'name', ''),

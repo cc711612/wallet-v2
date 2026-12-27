@@ -6,6 +6,7 @@ namespace Tests\Feature\Api;
 
 use App\Domain\Wallet\Entities\WalletDetail;
 use App\Domain\Wallet\Repositories\WalletDetailRepositoryInterface;
+use App\Domain\Wallet\Support\CurrencyTotal;
 use Tests\Concerns\FakesApiAuthentication;
 use Tests\TestCase;
 
@@ -88,9 +89,9 @@ class WalletDetailStoreContractTest extends TestCase
 
 class ApiFakeWalletDetailRepository implements WalletDetailRepositoryInterface
 {
-    public function getWalletBalance(int $walletId, ?int $excludeDetailId = null): float
+    public function publicBalanceAfterExpense(WalletDetail $expense, ?int $excludeDetailId = null): CurrencyTotal
     {
-        return 9999.0;
+        return new CurrencyTotal(9999.0 - $expense->value());
     }
 
     /**

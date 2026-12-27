@@ -8,6 +8,7 @@ use App\Domain\Option\Repositories\OptionServiceRepositoryInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use Throwable;
 
 class OptionService
 {
@@ -32,7 +33,7 @@ class OptionService
     /**
      * @return array<string, mixed>
      */
-    public function exchangeRate(string $unit = 'TWD'): array
+    public function exchangeRate(string $unit = 'TWD', int $timeoutSeconds = 15): array
     {
         $unit = strtoupper($unit);
 
@@ -40,14 +41,13 @@ class OptionService
             throw new RuntimeException('unit not found');
         }
 
-        $cacheKey = 'exchangeRate_'.now()->format('Ymd').'_'.$unit;
-        $exchangeRate = Cache::remember($cacheKey, now()->addHour(), function () use ($unit): array {
+        $exchangeRate = Cache::remember($this->cacheKey($unit), now()->addHour(), function () use ($unit, $timeoutSeconds): array {
             $url = (string) config('services.exchangeRate.domain', '');
             if ($url === '') {
                 return [];
             }
 
-            $data = Http::timeout(15)->get($url.$unit)->json();
+            $data = Http::timeout($timeoutSeconds)->get($url.$unit)->json();
 
             return is_array($data) ? $data : [];
         });
@@ -59,6 +59,33 @@ class OptionService
             'rates' => $rates,
             'updated_at' => (string) data_get($exchangeRate, 'date', now()->toDateString()),
         ];
+    }
+
+    /**
+     * 不可讓使用者久等的地方用：有快取就用快取，沒有才以短逾時查詢；失敗後一分鐘內不再重試。
+     *
+     * @return array<string, mixed>
+     */
+    public function quickExchangeRate(string $unit): array
+    {
+        $unit = strtoupper($unit);
+        $failedKey = $this->cacheKey($unit).'_failed';
+        if (! Cache::has($this->cacheKey($unit)) && Cache::has($failedKey)) {
+            throw new RuntimeException('exchange rate temporarily unavailable');
+        }
+
+        try {
+            return $this->exchangeRate($unit, 3);
+        } catch (Throwable $exception) {
+            Cache::put($failedKey, true, now()->addMinute());
+
+            throw $exception;
+        }
+    }
+
+    private function cacheKey(string $unit): string
+    {
+        return 'exchangeRate_'.now()->format('Ymd').'_'.$unit;
     }
 
     /**

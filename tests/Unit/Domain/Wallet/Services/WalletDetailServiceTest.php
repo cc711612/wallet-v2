@@ -10,7 +10,9 @@ use App\Domain\Wallet\Enums\WalletDetailType;
 use App\Domain\Wallet\Exceptions\WalletDetailBusinessException;
 use App\Domain\Wallet\Repositories\WalletDetailQueryRepositoryInterface;
 use App\Domain\Wallet\Repositories\WalletDetailRepositoryInterface;
+use App\Domain\Wallet\Services\WalletCurrencyConverter;
 use App\Domain\Wallet\Services\WalletDetailService;
+use App\Domain\Wallet\Support\CurrencyTotal;
 use Illuminate\Support\Facades\DB;
 use Mockery;
 use RuntimeException;
@@ -21,7 +23,7 @@ class WalletDetailServiceTest extends TestCase
     public function test_it_throws_when_public_expense_would_be_negative(): void
     {
         $repository = new InMemoryWalletDetailRepository(100.0, true);
-        $service = new WalletDetailService($repository, new InMemoryWalletDetailQueryRepository);
+        $service = new WalletDetailService($repository, new InMemoryWalletDetailQueryRepository, app(WalletCurrencyConverter::class));
 
         $this->expectException(WalletDetailBusinessException::class);
         $this->expectExceptionMessage('公費結算金額不得為負數');
@@ -40,7 +42,7 @@ class WalletDetailServiceTest extends TestCase
     public function test_it_throws_when_wallet_users_are_invalid(): void
     {
         $repository = new InMemoryWalletDetailRepository(1000.0, false);
-        $service = new WalletDetailService($repository, new InMemoryWalletDetailQueryRepository);
+        $service = new WalletDetailService($repository, new InMemoryWalletDetailQueryRepository, app(WalletCurrencyConverter::class));
 
         $this->expectException(WalletDetailBusinessException::class);
         $this->expectExceptionMessage('分攤成員有誤');
@@ -60,7 +62,7 @@ class WalletDetailServiceTest extends TestCase
     public function test_it_creates_wallet_detail_when_rules_pass(): void
     {
         $repository = new InMemoryWalletDetailRepository(1000.0, true);
-        $service = new WalletDetailService($repository, new InMemoryWalletDetailQueryRepository);
+        $service = new WalletDetailService($repository, new InMemoryWalletDetailQueryRepository, app(WalletCurrencyConverter::class));
 
         $result = $service->create(WalletDetail::fromPayload([
             'wallet' => 1,
@@ -82,7 +84,7 @@ class WalletDetailServiceTest extends TestCase
         $repository = new InMemoryWalletDetailRepository(1000.0, true);
         $queryRepository = new InMemoryWalletDetailQueryRepository;
         $queryRepository->details[2][99] = ['id' => 99, 'wallet_id' => 2];
-        $service = new WalletDetailService($repository, $queryRepository);
+        $service = new WalletDetailService($repository, $queryRepository, app(WalletCurrencyConverter::class));
 
         try {
             $service->update($this->generalExpense(walletId: 1, splits: [['user_id' => 10, 'value' => 300]]), 99);
@@ -99,7 +101,7 @@ class WalletDetailServiceTest extends TestCase
         $repository = new InMemoryWalletDetailRepository(1000.0, true);
         $queryRepository = new InMemoryWalletDetailQueryRepository;
         $queryRepository->details[1][5] = ['id' => 5, 'wallet_id' => 1];
-        $service = new WalletDetailService($repository, $queryRepository);
+        $service = new WalletDetailService($repository, $queryRepository, app(WalletCurrencyConverter::class));
 
         $service->update($this->generalExpense(walletId: 1, splits: [['user_id' => 10, 'value' => 300]]), 5);
 
@@ -109,7 +111,7 @@ class WalletDetailServiceTest extends TestCase
     public function test_it_throws_when_split_users_are_not_in_wallet(): void
     {
         $repository = new InMemoryWalletDetailRepository(1000.0, false);
-        $service = new WalletDetailService($repository, new InMemoryWalletDetailQueryRepository);
+        $service = new WalletDetailService($repository, new InMemoryWalletDetailQueryRepository, app(WalletCurrencyConverter::class));
 
         $this->expectException(WalletDetailBusinessException::class);
         $this->expectExceptionMessage('分攤成員有誤');
@@ -157,7 +159,7 @@ class WalletDetailServiceTest extends TestCase
 
         $queryRepository = new RecordingWalletDetailQueryRepository($callLog);
         $repository = new RecordingWalletDetailRepository($callLog);
-        $service = new WalletDetailService($repository, $queryRepository);
+        $service = new WalletDetailService($repository, $queryRepository, app(WalletCurrencyConverter::class));
 
         DB::shouldReceive('transaction')
             ->once()
@@ -183,7 +185,7 @@ class WalletDetailServiceTest extends TestCase
 
         $queryRepository = new RecordingWalletDetailQueryRepository($callLog);
         $repository = new RecordingWalletDetailRepository($callLog, throwOnReplaceSplits: true);
-        $service = new WalletDetailService($repository, $queryRepository);
+        $service = new WalletDetailService($repository, $queryRepository, app(WalletCurrencyConverter::class));
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('replaceSplits failed');
@@ -222,9 +224,9 @@ class InMemoryWalletDetailRepository implements WalletDetailRepositoryInterface
         $this->walletUsersValid = $walletUsersValid;
     }
 
-    public function getWalletBalance(int $walletId, ?int $excludeDetailId = null): float
+    public function publicBalanceAfterExpense(WalletDetail $expense, ?int $excludeDetailId = null): CurrencyTotal
     {
-        return $this->walletBalance;
+        return new CurrencyTotal($this->walletBalance - $expense->value());
     }
 
     /**
@@ -341,9 +343,9 @@ class RecordingWalletDetailRepository implements WalletDetailRepositoryInterface
         private bool $throwOnReplaceSplits = false,
     ) {}
 
-    public function getWalletBalance(int $walletId, ?int $excludeDetailId = null): float
+    public function publicBalanceAfterExpense(WalletDetail $expense, ?int $excludeDetailId = null): CurrencyTotal
     {
-        return 1000.0;
+        return new CurrencyTotal(1000.0 - $expense->value());
     }
 
     /**

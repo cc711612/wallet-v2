@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Webhook\Services;
 
 use App\Domain\Gemini\Services\GeminiService;
+use App\Domain\Wallet\Support\CurrencyTotal;
 use App\Domain\Webhook\Repositories\LineWebhookJobRepositoryInterface;
 use App\Jobs\CreateWalletDetailJob;
 use Illuminate\Support\Facades\Cache;
@@ -414,16 +415,16 @@ class LineWebhookJobService
 
         $messages = [];
         $messages[] = '帳本名稱: '.(string) data_get($summary, 'title', '');
-        $messages[] = '公費總支出金額: '.(float) data_get($summary, 'public_expense_total', 0);
+        $messages[] = '公費總支出金額: '.$this->amountText($summary, 'public_expense_total', 'public_expense_unconverted');
 
         /** @var array<int, array<string, mixed>> $members */
         $members = (array) data_get($summary, 'members', []);
         foreach ($members as $member) {
             $messages[] = '帳本成員: '.(string) data_get($member, 'name', '');
-            $messages[] = '帳本成員總代墊金額: '.(float) data_get($member, 'payment_total', 0);
+            $messages[] = '帳本成員總代墊金額: '.$this->amountText($member, 'payment_total', 'payment_unconverted');
         }
 
-        $messages[] = '總支出金額: '.(float) data_get($summary, 'total', 0);
+        $messages[] = '總支出金額: '.$this->amountText($summary, 'total', 'total_unconverted');
 
         /** @var array<string, mixed> $analysis */
         $analysis = (array) data_get($summary, 'analysis', []);
@@ -431,7 +432,7 @@ class LineWebhookJobService
             $messages[] = '--- 帳本明細分析 ---';
             $messages[] = '支出筆數: '.(int) data_get($analysis, 'expense_count', 0);
             $messages[] = '平均每筆支出: '.(float) data_get($analysis, 'average_expense', 0);
-            $messages[] = '近 30 天支出: '.(float) data_get($analysis, 'recent_30_days_total', 0);
+            $messages[] = '近 30 天支出: '.$this->amountText($analysis, 'recent_30_days_total', 'recent_30_days_unconverted');
 
             $topCategoryName = (string) data_get($analysis, 'top_category_name', '');
             if ($topCategoryName !== '') {
@@ -451,9 +452,20 @@ class LineWebhookJobService
             }
         }
 
+        array_push($messages, ...(array) data_get($summary, 'currency_notes', []));
         $messages[] = '結算時間: '.now()->format('Y-m-d H:i:s');
 
         $this->lineWebhookJobRepository->replyText($replyToken, implode("\r\n", $messages));
+    }
+
+    /**
+     * 金額文字；查不到匯率的幣別以原幣接在後面。
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function amountText(array $data, string $amountKey, string $unconvertedKey): string
+    {
+        return CurrencyTotal::text((float) data_get($data, $amountKey, 0), (array) data_get($data, $unconvertedKey, []));
     }
 
     /**

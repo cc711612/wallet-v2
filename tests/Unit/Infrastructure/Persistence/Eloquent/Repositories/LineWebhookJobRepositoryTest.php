@@ -18,7 +18,7 @@ class LineWebhookJobRepositoryTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->repository = new LineWebhookJobRepository;
+        $this->repository = app(LineWebhookJobRepository::class);
     }
 
     public function test_find_user_id_by_line_user_id_uses_correct_social_type_enum(): void

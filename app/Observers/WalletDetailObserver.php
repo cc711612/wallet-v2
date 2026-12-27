@@ -16,7 +16,7 @@ class WalletDetailObserver
             return;
         }
 
-        $wallet = $walletDetailEntity->wallet()->first(['id', 'title']);
+        $wallet = $walletDetailEntity->wallet()->first(['id', 'title', 'unit']);
         if ($wallet === null) {
             return;
         }
@@ -32,12 +32,26 @@ class WalletDetailObserver
                 '帳本名稱：'.$wallet->title,
                 '記帳日期：'.$walletDetailEntity->date,
                 '記帳名稱：'.$walletDetailEntity->title,
-                '記帳金額：'.number_format((float) $walletDetailEntity->value),
+                '記帳金額：'.$this->amountText($walletDetailEntity, (string) $wallet->unit),
             ]);
 
             // 明細建立在 DB::transaction 內，commit 後才推播，避免 rollback 後通知已送出
             NotificationFCM::dispatch((int) $walletDetailEntity->id, (int) $walletUser->id, $message)->afterCommit();
         }
+    }
+
+    /**
+     * 帳本幣別維持原本的寫法；外幣才標幣別，並保留小數（12.5 英鎊不可寫成 13）。
+     */
+    private function amountText(WalletDetailEntity $detail, string $walletUnit): string
+    {
+        $value = (float) $detail->value;
+        $unit = (string) ($detail->unit ?? $walletUnit);
+        if ($unit === $walletUnit) {
+            return number_format($value);
+        }
+
+        return $unit.' '.preg_replace('/\.?0+$/', '', number_format($value, 4));
     }
 
     public function updated(WalletDetailEntity $walletDetailEntity): void

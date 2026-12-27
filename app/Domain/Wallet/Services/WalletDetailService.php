@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Domain\Wallet\Services;
 
 use App\Domain\Wallet\Entities\WalletDetail;
+use App\Domain\Wallet\Entities\WalletDetailEntity;
+use App\Domain\Wallet\Entities\WalletEntity;
 use App\Domain\Wallet\Enums\SymbolOperationType;
 use App\Domain\Wallet\Enums\WalletDetailType;
 use App\Domain\Wallet\Exceptions\WalletDetailBusinessException;
 use App\Domain\Wallet\Repositories\WalletDetailQueryRepositoryInterface;
 use App\Domain\Wallet\Repositories\WalletDetailRepositoryInterface;
+use App\Domain\Wallet\Support\CurrencyTotal;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -20,7 +23,8 @@ class WalletDetailService
      */
     public function __construct(
         private WalletDetailRepositoryInterface $walletDetailRepository,
-        private WalletDetailQueryRepositoryInterface $walletDetailQueryRepository
+        private WalletDetailQueryRepositoryInterface $walletDetailQueryRepository,
+        private WalletCurrencyConverter $currencyConverter,
     ) {}
 
     /**
@@ -63,27 +67,6 @@ class WalletDetailService
             return $detail;
         }, $details);
 
-        $publicDetails = array_values(array_filter(
-            $details,
-            static fn (array $detail): bool => (int) ($detail['type'] ?? 0) === WalletDetailType::PUBLIC_EXPENSE->value
-        ));
-
-        $income = array_reduce(
-            $publicDetails,
-            static fn (float $total, array $detail): float => (int) ($detail['symbol_operation_type_id'] ?? 0) === SymbolOperationType::INCREMENT->value
-                ? $total + (float) ($detail['value'] ?? 0)
-                : $total,
-            0.0
-        );
-
-        $expenses = array_reduce(
-            $publicDetails,
-            static fn (float $total, array $detail): float => (int) ($detail['symbol_operation_type_id'] ?? 0) === SymbolOperationType::DECREMENT->value
-                ? $total + (float) ($detail['value'] ?? 0)
-                : $total,
-            0.0
-        );
-
         $walletUser = null;
         foreach ($walletUsers as $item) {
             if ((bool) ($item['is_admin'] ?? false) === true) {
@@ -107,7 +90,7 @@ class WalletDetailService
                 'updated_at' => (string) ($wallet['updated_at'] ?? ''),
                 'details' => $details,
                 'wallet_users' => $walletUsers,
-                'total' => ['income' => $income, 'expenses' => $expenses],
+                'total' => $this->publicTotals($wallet, $details),
             ],
         ];
     }
@@ -222,6 +205,47 @@ class WalletDetailService
     }
 
     /**
+     * 公費收支總計（帳本幣別），前端首頁「公費金額」直接顯示 income - expenses。
+     * 直接用已查出的明細計算，不再查資料庫；查不到匯率的幣別不計入，另以原幣放在 unconverted。
+     *
+     * @param  array<string, mixed>  $wallet
+     * @param  array<int, array<string, mixed>>  $details
+     * @return array{income: float, expenses: float, unconverted?: array<string, array{income: float, expenses: float}>}
+     */
+    private function publicTotals(array $wallet, array $details): array
+    {
+        $hasForeign = false;
+        $byOperation = [SymbolOperationType::INCREMENT->value => [], SymbolOperationType::DECREMENT->value => []];
+        foreach ($details as $detail) {
+            $hasForeign = $hasForeign || (! ($detail['is_personal'] ?? false) && ($detail['unit'] ?? $wallet['unit']) !== $wallet['unit']);
+            $operation = (int) ($detail['symbol_operation_type_id'] ?? 0);
+            if ((int) ($detail['type'] ?? 0) !== WalletDetailType::PUBLIC_EXPENSE->value || ! isset($byOperation[$operation])) {
+                continue;
+            }
+
+            $byOperation[$operation][] = (new WalletDetailEntity)->forceFill([
+                'wallet_id' => $wallet['id'],
+                'type' => $detail['type'],
+                'payment_wallet_user_id' => $detail['payment_user_id'] ?? null,
+                'value' => $detail['value'] ?? 0,
+                'unit' => $detail['unit'] ?? $wallet['unit'],
+                'rates' => $detail['rates'] ?? null,
+                'splits' => $detail['splits'] ?? [],
+            ])->setRelation('users', collect($detail['users'] ?? []));
+        }
+
+        $walletEntity = (new WalletEntity)->forceFill([
+            'id' => $wallet['id'],
+            'unit' => $wallet['unit'],
+            'properties' => $wallet['properties'] ?? [],
+        ]);
+        [$incomes, $expenses] = array_values($byOperation);
+        $amounts = $this->currencyConverter->amounts($walletEntity, [...$incomes, ...$expenses], $hasForeign, quick: true);
+
+        return CurrencyTotal::incomeAndExpenses($amounts->sum($incomes), $amounts->sum($expenses));
+    }
+
+    /**
      * 取得該成員看得到的明細；別人的個人明細視同不存在，避免洩漏該筆明細是否存在。
      *
      * @return array<string, mixed>|null
@@ -249,10 +273,19 @@ class WalletDetailService
         }
 
         // update 時排除該筆明細自身，避免舊值與新值重複扣除
-        $walletBalance = $this->walletDetailRepository->getWalletBalance($walletDetail->walletId(), $excludeDetailId);
-        $nextBalance = $walletBalance - $walletDetail->value();
-        if ($nextBalance < 0) {
-            throw new WalletDetailBusinessException('公費結算金額不得為負數');
+        $nextBalance = $this->walletDetailRepository->publicBalanceAfterExpense($walletDetail, $excludeDetailId);
+        if ($nextBalance->unconverted === []) {
+            // 金額欄位最多 4 位小數，去掉浮點尾數，剛好扣到 0 才不會被擋
+            if (round($nextBalance->amount, 4) < 0) {
+                throw new WalletDetailBusinessException('公費結算金額不得為負數');
+            }
+
+            return;
+        }
+
+        // 有幣別查不到匯率：每個幣別各自都不為負才確定夠扣，否則無法判斷，不可當成 1:1 放行
+        if (min($nextBalance->amount, ...array_values($nextBalance->unconverted)) < 0) {
+            throw new WalletDetailBusinessException('查不到匯率，無法確認公費餘額，請稍後再試');
         }
     }
 

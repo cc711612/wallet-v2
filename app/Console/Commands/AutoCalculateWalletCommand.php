@@ -10,6 +10,7 @@ use App\Domain\Wallet\Entities\WalletEntity;
 use App\Domain\Wallet\Entities\WalletUserEntity;
 use App\Domain\Wallet\Enums\SymbolOperationType;
 use App\Domain\Wallet\Enums\WalletDetailType;
+use App\Domain\Wallet\Services\WalletCurrencyConverter;
 use App\Jobs\NotificationFCM;
 use Illuminate\Console\Command;
 
@@ -19,7 +20,7 @@ class AutoCalculateWalletCommand extends Command
 
     protected $description = 'Auto calculate monthly wallet settlement';
 
-    public function __construct()
+    public function __construct(private WalletCurrencyConverter $currencyConverter)
     {
         parent::__construct();
     }
@@ -31,7 +32,7 @@ class AutoCalculateWalletCommand extends Command
         $now = now((string) config('app.business_timezone'));
         $title = $now->copy()->startOfMonth()->subMonth()->format('Y.m');
 
-        $wallet = WalletEntity::query()->where('user_id', $userId)->where('title', $title)->first(['id', 'title']);
+        $wallet = WalletEntity::query()->where('user_id', $userId)->where('title', $title)->first(['id', 'title', 'unit', 'properties']);
         if ($wallet === null) {
             $this->info("No wallet found for {$title}, skip.");
 
@@ -41,17 +42,17 @@ class AutoCalculateWalletCommand extends Command
         $walletDetails = WalletDetailEntity::query()
             ->where('wallet_id', (int) $wallet->id)
             ->where('is_personal', 0)
-            ->get(['type', 'payment_wallet_user_id', 'symbol_operation_type_id', 'value']);
+            ->get(WalletCurrencyConverter::DETAIL_COLUMNS);
+        $amounts = $this->currencyConverter->amounts($wallet, $walletDetails);
 
         $messages = ['帳本名稱: '.(string) $wallet->title];
-        $total = 0.0;
+        $counted = collect();
 
-        $publicTotal = (float) $walletDetails
+        $publicDetails = $walletDetails
             ->where('type', WalletDetailType::PUBLIC_EXPENSE->value)
-            ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value)
-            ->sum('value');
-        $total += $publicTotal;
-        $messages[] = '公費總支出金額: '.$publicTotal;
+            ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value);
+        $counted = $counted->concat($publicDetails);
+        $messages[] = '公費總支出金額: '.$amounts->sum($publicDetails);
 
         $walletUsers = WalletUserEntity::query()
             ->where('wallet_id', (int) $wallet->id)
@@ -59,16 +60,17 @@ class AutoCalculateWalletCommand extends Command
 
         foreach ($walletUsers as $walletUser) {
             $messages[] = '帳本成員: '.(string) $walletUser->name;
-            $userPaymentTotal = (float) $walletDetails
+            $paidDetails = $walletDetails
                 ->where('type', WalletDetailType::GENERAL_EXPENSE->value)
                 ->where('payment_wallet_user_id', (int) $walletUser->id)
-                ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value)
-                ->sum('value');
-            $total += $userPaymentTotal;
-            $messages[] = '帳本成員總代墊金額: '.$userPaymentTotal;
+                ->where('symbol_operation_type_id', SymbolOperationType::DECREMENT->value);
+            $counted = $counted->concat($paidDetails);
+            $messages[] = '帳本成員總代墊金額: '.$amounts->sum($paidDetails);
         }
 
+        $total = $amounts->sum($counted);
         $messages[] = '總支出金額: '.$total;
+        array_push($messages, ...$amounts->notes(array_keys($total->unconverted)));
         $messages[] = '結算時間: '.$now->format('Y-m-d H:i:s');
 
         $message = implode("\r\n", $messages);
