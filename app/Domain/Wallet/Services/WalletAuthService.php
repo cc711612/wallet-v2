@@ -44,6 +44,11 @@ class WalletAuthService
             throw new RuntimeException('管理者不得使用此方式登入', 401);
         }
 
+        // 名稱與帳本代碼同帳本的人都看得到，不能拿來代替已綁定會員的登入憑證；必須在換 token 之前擋下
+        if ((int) ($walletUser['user_id'] ?? 0) > 0) {
+            throw new RuntimeException('此成員已綁定會員，請改用會員登入', 400);
+        }
+
         $token = Str::random(64);
         $walletUser = $this->walletAuthRepository->updateWalletUserToken((int) $walletUser['id'], $token);
 
