@@ -79,6 +79,14 @@ class SocialServiceRepository implements SocialServiceRepositoryInterface
     }
 
     /**
+     * 社群尚未綁定任何人時才綁定；由 user_social.social_id 的唯一索引保證同時請求也只有一個成功。
+     */
+    public function bindSocialIfUnbound(int $socialId, int $userId): bool
+    {
+        return DB::table('user_social')->insertOrIgnore(['social_id' => $socialId, 'user_id' => $userId]) === 1;
+    }
+
+    /**
      * 解除使用者指定社群綁定。
      */
     public function unbindSocialByTypeAndUser(int $socialType, int $userId): void

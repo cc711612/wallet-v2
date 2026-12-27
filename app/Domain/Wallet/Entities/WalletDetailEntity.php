@@ -6,6 +6,7 @@ namespace App\Domain\Wallet\Entities;
 
 use App\Domain\ExchangeRate\Entities\ExchangeRateEntity;
 use App\Domain\Option\Entities\CategoryEntity;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -50,6 +51,22 @@ class WalletDetailEntity extends Model
         'select_all' => 'boolean',
         'is_personal' => 'boolean',
     ];
+
+    /**
+     * 只留下該帳本成員看得到的明細：公開明細＋自己建立的個人明細（帳本管理員也不例外）。
+     * 拿不到成員身分（$walletUserId <= 0）時，不含任何個人明細。
+     *
+     * @param  Builder<WalletDetailEntity>  $query
+     */
+    public function scopeVisibleTo(Builder $query, int $walletUserId): void
+    {
+        $query->where(static function (Builder $visible) use ($walletUserId): void {
+            $visible->where('is_personal', 0);
+            if ($walletUserId > 0) {
+                $visible->orWhere('created_by', $walletUserId);
+            }
+        });
+    }
 
     /**
      * 取得分攤成員關聯。

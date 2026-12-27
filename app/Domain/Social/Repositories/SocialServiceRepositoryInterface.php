@@ -27,6 +27,11 @@ interface SocialServiceRepositoryInterface
     public function bindSocialToUser(int $socialId, int $userId): void;
 
     /**
+     * 社群尚未綁定任何人時才綁定；已被綁定時不變更並回傳 false。
+     */
+    public function bindSocialIfUnbound(int $socialId, int $userId): bool;
+
+    /**
      * 解除使用者指定社群綁定。
      */
     public function unbindSocialByTypeAndUser(int $socialType, int $userId): void;

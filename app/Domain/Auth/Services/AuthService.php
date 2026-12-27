@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Domain\Auth\Services;
 
 use App\Domain\Auth\Repositories\AuthServiceRepositoryInterface;
+use App\Domain\Social\Repositories\SocialServiceRepositoryInterface;
 use App\Support\JwtTokenService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -25,6 +27,7 @@ class AuthService
     public function __construct(
         private AuthServiceRepositoryInterface $authServiceRepository,
         private JwtTokenService $jwtTokenService,
+        private SocialServiceRepositoryInterface $socialRepository,
     ) {}
 
     /**
@@ -225,6 +228,43 @@ class AuthService
             'devices' => [],
             'notifies' => [],
         ];
+    }
+
+    /**
+     * 以第三方綁定 token 註冊：token 由 SocialService::checkBind 發給尚未綁定的第三方帳號，5 分鐘內限用一次。
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function registerByToken(array $payload): array
+    {
+        $social = Cache::pull('registerByToken_'.(string) ($payload['token'] ?? ''));
+        $socialId = is_array($social) ? (int) ($social['id'] ?? 0) : 0;
+        if ($socialId <= 0) {
+            throw new RuntimeException('token 過期');
+        }
+
+        $memberToken = Str::random(64);
+        $userId = DB::transaction(function () use ($social, $socialId, $payload, $memberToken): int {
+            $userId = $this->authServiceRepository->createUser([
+                'name' => (string) ($social['name'] ?? ''),
+                'image' => (string) ($social['image'] ?? ''),
+                'account' => Str::random(18),
+                'password' => Hash::make(Str::random(32)),
+                'token' => $memberToken,
+                'agent' => (string) data_get($payload, 'users.agent', ''),
+                'ip' => (string) data_get($payload, 'users.ip', ''),
+            ]);
+
+            // 同一第三方帳號可能持有多個有效 token；已綁定時丟例外，連同剛建立的使用者一起 rollback
+            if (! $this->socialRepository->bindSocialIfUnbound($socialId, $userId)) {
+                throw new RuntimeException('token 過期');
+            }
+
+            return $userId;
+        });
+
+        return $this->buildLoginResponse((array) $this->authServiceRepository->findUserById($userId), $memberToken);
     }
 
     /**

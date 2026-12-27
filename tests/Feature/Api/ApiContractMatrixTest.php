@@ -39,6 +39,7 @@ class ApiContractMatrixTest extends TestCase
         $this->mock(AuthService::class, function (MockInterface $mock): void {
             $mock->shouldReceive('login')->andReturn(['id' => 1, 'name' => 'tester', 'member_token' => 'tk', 'jwt' => 'tk', 'wallet' => ['id' => 1, 'code' => 'WALLET001'], 'walletUsers' => [], 'devices' => [], 'notifies' => []]);
             $mock->shouldReceive('register')->andReturn(['id' => 1, 'name' => 'tester', 'member_token' => 'tk', 'jwt' => 'tk', 'wallet' => ['id' => 1, 'code' => 'WALLET001'], 'walletUsers' => [], 'devices' => [], 'notifies' => []]);
+            $mock->shouldReceive('registerByToken')->andReturn(['id' => 1, 'name' => 'tester', 'member_token' => 'tk', 'jwt' => 'tk', 'wallet' => ['id' => null, 'code' => null], 'walletUsers' => [], 'devices' => [], 'notifies' => []]);
             $mock->shouldReceive('cache')->andReturn([]);
             $mock->shouldReceive('logout')->andReturn(['token' => '']);
         });

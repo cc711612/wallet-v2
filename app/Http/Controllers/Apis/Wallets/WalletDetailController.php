@@ -71,10 +71,12 @@ class WalletDetailController extends ApiController
      */
     #[Response(200, '取得明細成功', type: 'array{status:true, code:200, message:string, data:array{wallet: array{id:int, wallet_detail: array<string,mixed>}}}')]
     #[Response(400, '取得明細失敗', type: 'array{status:false, code:400, message:string, data:array<string,mixed>|object}')]
-    public function show(int $wallet, int $detail): JsonResponse
+    public function show(int $wallet, int $detail, Request $request): JsonResponse
     {
         try {
-            return $this->response()->success($this->walletDetailService->show($wallet, $detail));
+            $walletUserId = (int) data_get($request->input('wallet_user', []), $wallet.'.id', 0);
+
+            return $this->response()->success($this->walletDetailService->show($wallet, $detail, $walletUserId));
         } catch (RuntimeException $exception) {
             return $this->response()->errorBadRequest($this->clientMessage($exception));
         }

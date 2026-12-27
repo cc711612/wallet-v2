@@ -13,20 +13,18 @@ use Illuminate\Support\Carbon;
 class WalletDetailQueryRepository implements WalletDetailQueryRepositoryInterface
 {
     /**
-     * 取得帳本明細清單。
+     * 取得帳本明細清單（個人明細只回傳 $walletUserId 自己建立的）。
      *
      * @return array<int, array<string, mixed>>
      */
     public function listDetails(int $walletId, ?bool $isPersonal, ?int $walletUserId = null): array
     {
-        $query = WalletDetailEntity::query()->where('wallet_id', $walletId);
+        $query = WalletDetailEntity::query()
+            ->where('wallet_id', $walletId)
+            ->visibleTo((int) $walletUserId);
 
         if ($isPersonal !== null) {
             $query->where('is_personal', $isPersonal ? 1 : 0);
-        }
-
-        if ($isPersonal === true && ($walletUserId ?? 0) > 0) {
-            $query->where('created_by', $walletUserId);
         }
 
         return $query
@@ -238,7 +236,7 @@ class WalletDetailQueryRepository implements WalletDetailQueryRepositoryInterfac
     }
 
     /**
-     * 將指定明細結帳。
+     * 將指定明細結帳（略過別人的個人明細）。
      *
      * @param  array<int, int>  $detailIds
      */
@@ -251,6 +249,7 @@ class WalletDetailQueryRepository implements WalletDetailQueryRepositoryInterfac
         WalletDetailEntity::query()
             ->where('wallet_id', $walletId)
             ->whereIn('id', $detailIds)
+            ->visibleTo($walletUserId)
             ->update([
                 'checkout_at' => now(),
                 'checkout_by' => $walletUserId,
@@ -259,13 +258,14 @@ class WalletDetailQueryRepository implements WalletDetailQueryRepositoryInterfac
     }
 
     /**
-     * 依結帳時間取消結帳。
+     * 依結帳時間取消結帳（略過別人的個人明細）。
      */
     public function uncheckout(int $walletId, string $checkoutAt, int $walletUserId): void
     {
         WalletDetailEntity::query()
             ->where('wallet_id', $walletId)
             ->whereDate('checkout_at', $checkoutAt)
+            ->visibleTo($walletUserId)
             ->update([
                 'checkout_at' => null,
                 'checkout_by' => null,

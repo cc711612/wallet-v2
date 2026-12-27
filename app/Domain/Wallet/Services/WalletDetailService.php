@@ -117,9 +117,9 @@ class WalletDetailService
      *
      * @return array<string, mixed>
      */
-    public function show(int $walletId, int $detailId): array
+    public function show(int $walletId, int $detailId, int $walletUserId): array
     {
-        $detail = $this->walletDetailQueryRepository->findDetail($walletId, $detailId);
+        $detail = $this->findVisibleDetail($walletId, $detailId, $walletUserId);
         if ($detail === null) {
             throw new RuntimeException('參數有誤');
         }
@@ -137,7 +137,7 @@ class WalletDetailService
      */
     public function update(WalletDetail $walletDetail, int $detailId): void
     {
-        if ($this->walletDetailQueryRepository->findDetail($walletDetail->walletId(), $detailId) === null) {
+        if ($this->findVisibleDetail($walletDetail->walletId(), $detailId, $walletDetail->walletUserId()) === null) {
             throw new WalletDetailBusinessException('參數有誤');
         }
 
@@ -183,11 +183,11 @@ class WalletDetailService
     }
 
     /**
-     * 刪除帳本明細（建立者或 admin 才可刪除）。
+     * 刪除帳本明細（建立者或 admin 才可刪除；個人明細只有建立者可刪除）。
      */
     public function destroy(int $walletId, int $detailId, int $walletUserId, bool $isAdmin): void
     {
-        $detail = $this->walletDetailQueryRepository->findDetail($walletId, $detailId);
+        $detail = $this->findVisibleDetail($walletId, $detailId, $walletUserId);
         if ($detail === null) {
             throw new RuntimeException('參數有誤');
         }
@@ -219,6 +219,21 @@ class WalletDetailService
     public function uncheckout(int $walletId, string $checkoutAt, int $walletUserId): void
     {
         $this->walletDetailQueryRepository->uncheckout($walletId, $checkoutAt, $walletUserId);
+    }
+
+    /**
+     * 取得該成員看得到的明細；別人的個人明細視同不存在，避免洩漏該筆明細是否存在。
+     *
+     * @return array<string, mixed>|null
+     */
+    private function findVisibleDetail(int $walletId, int $detailId, int $walletUserId): ?array
+    {
+        $detail = $this->walletDetailQueryRepository->findDetail($walletId, $detailId);
+        if ($detail === null || ! (bool) ($detail['is_personal'] ?? false)) {
+            return $detail;
+        }
+
+        return $walletUserId > 0 && (int) ($detail['created_by'] ?? 0) === $walletUserId ? $detail : null;
     }
 
     /**
