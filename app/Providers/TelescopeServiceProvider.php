@@ -43,6 +43,7 @@ class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
         Telescope::hideRequestParameters([
             '_token',
             'token',
+            'id_token',
             'member_token',
             'jwt_token',
             'fcm_token',

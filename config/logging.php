@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\Logging\CustomDailyLogger;
+use App\Models\Logging\Formatter\CustomFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -67,8 +69,8 @@ return [
 
         'daily' => [
             'driver' => 'daily',
-            'tap' => [App\Models\Logging\CustomDailyLogger::class],
-            'formatter' => App\Models\Logging\Formatter\CustomFormatter::class,
+            'tap' => [CustomDailyLogger::class],
+            'formatter' => CustomFormatter::class,
             'path' => storage_path('logs/laravel.log'),
             'level' => env('LOG_LEVEL', 'debug'),
             'days' => 14,
@@ -118,6 +120,14 @@ return [
             'driver' => 'errorlog',
             'level' => env('LOG_LEVEL', 'debug'),
             'replace_placeholders' => true,
+        ],
+
+        // 第三方登入 id_token 驗證分類。level 固定 info，不受 LOG_LEVEL 影響
+        'social_verification' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/social-verification.log'),
+            'level' => 'info',
+            'days' => 60,
         ],
 
         'null' => [

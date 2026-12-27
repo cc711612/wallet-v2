@@ -4,19 +4,29 @@ declare(strict_types=1);
 
 namespace App\Domain\Social\Services;
 
+use App\Domain\Social\Enums\SocialVerifyModeEnum;
+use App\Domain\Social\Enums\SocialVerifyResultEnum;
 use App\Domain\Social\Repositories\SocialServiceRepositoryInterface;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 
 class SocialService
 {
+    /** 只記錄時向 provider 驗證的總時限（秒），也是登入最多多等的時間 */
+    private const OBSERVE_TIMEOUT = 2.0;
+
+    /** 強制驗證時的總時限（秒） */
+    private const ENFORCE_TIMEOUT = 5.0;
+
     /**
      * @return void
      */
     public function __construct(
         private SocialServiceRepositoryInterface $socialRepository,
         private SocialTokenVerifier $socialTokenVerifier,
+        private SocialVerificationRecorder $socialVerificationRecorder,
     ) {}
 
     /**
@@ -30,14 +40,22 @@ class SocialService
         $socialType = (int) ($payload['socialType'] ?? 0);
         $socialTypeValue = (string) ($payload['socialTypeValue'] ?? '');
 
-        // 不再信任 client 傳來的 social id：向 provider 驗證 id_token 後，以 provider 回傳的 sub 為準
-        if ((bool) config('services.social_login.verify_token', true)) {
-            $verifiedValue = $this->socialTokenVerifier->verify($socialType, (string) ($payload['id_token'] ?? ''));
-            if ($verifiedValue === null || ($socialTypeValue !== '' && ! hash_equals($verifiedValue, $socialTypeValue))) {
-                throw new RuntimeException('第三方登入驗證失敗');
-            }
+        $mode = SocialVerifyModeEnum::resolve(
+            config('services.social_login.verify_mode'),
+            (bool) config('services.social_login.verify_token', true),
+        );
+        if ($mode !== SocialVerifyModeEnum::OFF) {
+            $verification = $this->verifyIdToken($mode, $socialType, $socialTypeValue, (string) ($payload['id_token'] ?? ''));
 
-            $socialTypeValue = $verifiedValue;
+            // 強制時以 provider 回傳的 sub 為準；只記錄時結果不影響登入
+            if ($mode === SocialVerifyModeEnum::ENFORCE) {
+                if ($verification->subject === null) {
+                    // 前端依此訊息判斷是否要重新登入，修改時需一併調整
+                    throw new RuntimeException('第三方登入驗證失敗');
+                }
+
+                $socialTypeValue = $verification->subject;
+            }
         }
 
         $social = $this->socialRepository->findByTypeAndValue($socialType, $socialTypeValue);
@@ -60,6 +78,24 @@ class SocialService
             'action' => 'not bind',
             'token' => $bindToken,
         ];
+    }
+
+    private function verifyIdToken(SocialVerifyModeEnum $mode, int $socialType, string $socialTypeValue, string $idToken): SocialVerification
+    {
+        $startedAt = hrtime(true);
+        $verification = $this->socialTokenVerifier->verify(
+            $socialType,
+            $idToken,
+            $socialTypeValue,
+            $mode === SocialVerifyModeEnum::ENFORCE ? self::ENFORCE_TIMEOUT : self::OBSERVE_TIMEOUT,
+        );
+        $this->socialVerificationRecorder->record($mode, $socialType, $verification->result, intdiv(hrtime(true) - $startedAt, 1_000_000));
+
+        if ($mode === SocialVerifyModeEnum::ENFORCE && $verification->result === SocialVerifyResultEnum::NOT_CONFIGURED) {
+            rescue(static fn () => Log::error('SocialService: 第三方登入驗證已強制，但 provider 的 channel id／client id 未設定', ['social_type' => $socialType]), report: false);
+        }
+
+        return $verification;
     }
 
     /**

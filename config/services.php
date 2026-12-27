@@ -66,8 +66,13 @@ return [
         'leeway' => (int) env('JWT_LEEWAY', 60),
     ],
 
-    // 第三方登入：checkBind 時向 provider 驗證 id_token（預設開啟，fail-closed）
+    // 第三方登入：checkBind 時向 provider 驗證 id_token
     'social_login' => [
+        // off = 不驗證；observe = 驗證並記錄分類，登入結果不受影響；enforce = 未通過就拒絕
+        // 沒設定時沿用下方 verify_token；值無法辨識時，verify_token 為 true 採 enforce，否則採 observe
+        // 次數查詢：php artisan social:verification-stats
+        'verify_mode' => env('SOCIAL_LOGIN_VERIFY_MODE'),
+        // 舊開關：true = enforce（預設）、false = off
         'verify_token' => (bool) env('SOCIAL_LOGIN_VERIFY_TOKEN', true),
     ],
 
