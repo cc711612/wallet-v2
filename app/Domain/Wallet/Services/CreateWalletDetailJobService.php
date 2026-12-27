@@ -53,7 +53,7 @@ class CreateWalletDetailJobService
             'type' => 2,
             'symbol_operation_type_id' => 2,
             'title' => (string) Arr::get($params, 'title', ''),
-            'value' => (int) Arr::get($params, 'amount', 0),
+            'value' => (float) Arr::get($params, 'amount', 0),
             'unit' => (string) Arr::get($params, 'unit', 'TWD'),
             'select_all' => true,
             'is_personal' => false,

@@ -228,6 +228,21 @@ class LineWebhookJobRepository implements LineWebhookJobRepositoryInterface
     }
 
     /**
+     * 以帳本 ID 取得帳本幣別與小數位設定。
+     *
+     * @return array{unit:string, decimalPlaces:int}|null
+     */
+    public function findWalletCurrencyById(int $walletId): ?array
+    {
+        $wallet = WalletEntity::query()->whereKey($walletId)->first(['id', 'unit', 'properties']);
+
+        return $wallet === null ? null : [
+            'unit' => (string) $wallet->unit,
+            'decimalPlaces' => (int) data_get($wallet->properties, 'decimalPlaces', 0),
+        ];
+    }
+
+    /**
      * 更新 LINE social 綁定的帳本 ID。
      */
     public function updateSocialWalletIdByLineUserId(string $lineUserId, int $walletId): void
