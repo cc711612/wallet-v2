@@ -37,7 +37,8 @@ class StoreWalletDetailRequest extends FormRequest
                 Rule::in(SymbolOperationType::values()),
             ],
             'title' => ['required', 'string', 'max:255'],
-            'value' => ['required', 'numeric', 'min:0'],
+            // 上限 12 位數，避免超出欄位 decimal(19,4) 的範圍
+            'value' => ['required', 'numeric', 'min:0', 'max:999999999999'],
             'select_all' => ['required', 'boolean'],
             'is_personal' => ['sometimes', 'boolean'],
             'payment_wallet_user_id' => ['nullable', 'integer', 'min:1'],
@@ -45,7 +46,7 @@ class StoreWalletDetailRequest extends FormRequest
             'users.*' => ['integer', 'min:1'],
             'splits' => ['sometimes', 'array'],
             'splits.*.user_id' => ['required_with:splits', 'integer', 'min:1'],
-            'splits.*.value' => ['required_with:splits', 'numeric', 'min:0'],
+            'splits.*.value' => ['required_with:splits', 'numeric', 'min:0', 'max:999999999999'],
             'unit' => ['sometimes', 'string', 'size:3'],
             // wallet_details.rates 為 decimal(24,12)；超出整數位上限要擋成 422，不可讓 DB 拋 22003 變 500
             'rates' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
@@ -53,6 +54,18 @@ class StoreWalletDetailRequest extends FormRequest
             // wallet_details.note 為 varchar(64)；超長要在驗證層擋成 422，不可讓 DB 拋 22001 變 500
             'note' => ['nullable', 'string', 'max:64'],
             'category_id' => ['nullable', 'integer', 'min:1'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'note.max' => '備註最多 64 字',
+            'value.max' => '金額最多 999999999999（12 位數）',
+            'splits.*.value.max' => '分攤金額最多 999999999999（12 位數）',
         ];
     }
 
