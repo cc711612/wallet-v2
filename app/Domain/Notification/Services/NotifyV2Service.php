@@ -38,6 +38,12 @@ class NotifyV2Service
 
     private const ELLIPSIS = '…';
 
+    /** 瀏覽器／PWA 推播的急迫程度；未帶時視為 normal，裝置省電時可能延後送達 */
+    private const WEBPUSH_URGENCY = 'high';
+
+    /** 瀏覽器／PWA 推播的保留時間（秒）：裝置離線超過 1 天就不再送達 */
+    private const WEBPUSH_TTL_SECONDS = 86400;
+
     /** 429 Retry-After 的延後上限（秒） */
     public const MAX_RETRY_AFTER_SECONDS = 300;
 
@@ -106,10 +112,8 @@ class NotifyV2Service
                 'tokens' => $chunk,
                 'notification' => ['title' => $title, 'body' => $body],
                 'data' => $data,
+                'webpush' => $webpush,
             ];
-            if ($webpush !== []) {
-                $payload['webpush'] = $webpush;
-            }
 
             $this->handleResponse($key, $this->notifyV2Repository->sendMessage($payload));
         }
@@ -129,14 +133,14 @@ class NotifyV2Service
     }
 
     /**
-     * webpush.link / icon 必須是完整 https 網址，否則 notify 會整包 400；不合格的欄位不送並記 warning。
+     * urgency／ttl_seconds 固定帶上；link／icon 必須是完整 https 網址，否則 notify 會整包 400，不合格的不送並記 warning。
      *
      * @param  array<string, string>  $data
-     * @return array<string, string>
+     * @return array<string, int|string>
      */
     private function buildWebpush(string $idempotencyKey, array $data): array
     {
-        $webpush = [];
+        $webpush = ['urgency' => self::WEBPUSH_URGENCY, 'ttl_seconds' => self::WEBPUSH_TTL_SECONDS];
         foreach (['link', 'icon'] as $field) {
             $value = $data[$field] ?? null;
             if ($value === null) {
