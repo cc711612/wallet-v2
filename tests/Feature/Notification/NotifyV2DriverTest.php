@@ -111,6 +111,8 @@ class NotifyV2DriverTest extends TestCase
                 $this->assertIsString($value);
             }
             $this->assertSame([
+                'urgency' => 'high',
+                'ttl_seconds' => 86400,
                 'link' => $body['data']['link'],
                 'icon' => $body['data']['icon'],
             ], $body['webpush']);
@@ -260,7 +262,8 @@ class NotifyV2DriverTest extends TestCase
         Http::assertSentCount(1);
         Http::assertSent(function (Request $request) use ($appUrl): bool {
             $body = $request->data();
-            $this->assertArrayNotHasKey('webpush', $body);
+            // 網址不合格只影響 link／icon，急迫程度與保留時間仍要帶
+            $this->assertSame(['urgency' => 'high', 'ttl_seconds' => 86400], $body['webpush']);
             // data 仍照傳（只是字串，不受 https 限制）
             $this->assertSame($appUrl.'/ledger/W0000005/detail', $body['data']['link']);
 
@@ -278,7 +281,11 @@ class NotifyV2DriverTest extends TestCase
             'icon' => 'https:///no-host.svg',
         ]);
 
-        Http::assertSent(fn (Request $request): bool => $request->data()['webpush'] === ['link' => 'https://easysplit.example.test/ledger/X/detail']);
+        Http::assertSent(fn (Request $request): bool => $request->data()['webpush'] === [
+            'urgency' => 'high',
+            'ttl_seconds' => 86400,
+            'link' => 'https://easysplit.example.test/ledger/X/detail',
+        ]);
     }
 
     public function test_long_body_and_title_are_truncated_to_valid_utf8(): void
@@ -411,6 +418,9 @@ class NotifyV2DriverTest extends TestCase
 
         Http::assertSentCount(1);
         Http::assertSent(fn (Request $request): bool => $request->data()['idempotency_key'] === 'wallet-auto-calc-5-'.now((string) config('app.business_timezone'))->format('Ymd').'-wu-10');
+        // 月結與明細推播走同一條路，急迫程度與保留時間相同
+        Http::assertSent(fn (Request $request): bool => $request->data()['webpush']['urgency'] === 'high'
+            && $request->data()['webpush']['ttl_seconds'] === 86400);
     }
 
     public function test_job_serialized_before_upgrade_falls_back_to_wallet_detail_key(): void
